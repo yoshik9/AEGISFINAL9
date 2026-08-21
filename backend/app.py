@@ -133,7 +133,13 @@ def upload():
 
         # ── 9. Alerts ──────────────────────────────────────────────────
         alert_mgr = get_global_manager()
-        new_alerts = alert_mgr.evaluate(model_results=model_results, diagnosis=diag)
+        new_alerts = alert_mgr.evaluate(
+            model_results=model_results,
+            diagnosis=diag,
+            understanding=understanding,
+            recommendations=recs,
+            source="upload",
+        )
         active_alerts = alert_mgr.get_active()
 
         # ── Build response ─────────────────────────────────────────────

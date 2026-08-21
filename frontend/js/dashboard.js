@@ -1,14 +1,20 @@
 /**
  * AEGIS — Dashboard Renderer
- * Populates all UI sections from the API analysis result.
+ * Populates all UI sections, manages interactive charts, live updates, and alert feed.
  */
 
 const Dashboard = {
+  lastUploadData: null,
+  lastLiveData: null,
+  liveHistoryBuffer: [],
+  anomalyHistoryBuffer: [],
+
   /**
-   * Render the complete analysis results from an upload.
+   * Render complete analysis results from a file upload.
    * @param {object} data - API response from /api/upload
    */
   render(data) {
+    this.lastUploadData = data;
     document.getElementById("results-area").style.display = "block";
     document.getElementById("error-panel").style.display = "none";
 
@@ -18,7 +24,22 @@ const Dashboard = {
     this._renderExplainability(data.explainability);
     this._renderDiagnosis(data.diagnosis);
     this._renderRecommendations(data.recommendations, "recs-list", "rec-count-badge");
-    this._updateAlertCount(data.active_alerts);
+
+    // Render interactive charts
+    if (data.model?.all_scores) {
+      Charts.renderModelComparison("chart-model-comp", data.model.all_scores, data.model.name);
+    }
+    if (data.explainability?.features) {
+      Charts.renderFeatureImportance("chart-feat-imp", data.explainability.features);
+    }
+
+    // Merge alerts into AlertStore
+    const uploadAlerts = (data.new_alerts && data.new_alerts.length)
+      ? data.new_alerts
+      : (data.active_alerts || []);
+    if (typeof AlertStore !== "undefined" && uploadAlerts.length) {
+      AlertStore.mergeAlerts(uploadAlerts, "upload");
+    }
   },
 
   // ── Overview cards ─────────────────────────────────────────────────
@@ -42,11 +63,9 @@ const Dashboard = {
     const und = data.understanding || {};
     const shape = und.shape || {};
 
-    // Source badge
     const srcBadge = document.getElementById("source-badge");
     if (srcBadge) srcBadge.textContent = (data.source || "file").toUpperCase();
 
-    // Stat grid
     const grid = document.getElementById("stat-grid");
     if (grid) {
       const missingVals = Object.values(und.missing_pct || {});
@@ -64,7 +83,6 @@ const Dashboard = {
       `;
     }
 
-    // Notes
     const notes = und.notes || [];
     const notesBox = document.getElementById("notes-box");
     const notesList = document.getElementById("notes-list");
@@ -80,12 +98,10 @@ const Dashboard = {
 
   // ── Model Panel ───────────────────────────────────────────────────
   _renderModelPanel(data) {
-    const task = data.task || "unsupervised";
     const model = data.model || {};
     const reason = document.getElementById("task-reason");
     if (reason) reason.textContent = data.task_reason || "";
 
-    // Winner
     const winnerName = document.getElementById("winner-name");
     const winnerScore = document.getElementById("winner-score");
     if (winnerName) winnerName.textContent = model.name || "—";
@@ -95,7 +111,6 @@ const Dashboard = {
       winnerScore.textContent = `${metric}: ${score}`;
     }
 
-    // Table headers
     const allScores = model.all_scores || {};
     const sampleEntry = Object.values(allScores).find(v => !v.error) || {};
     const scoreKeys = Object.keys(sampleEntry).filter(k => k !== "error");
@@ -105,7 +120,6 @@ const Dashboard = {
     if (th1) th1.textContent = scoreKeys[0] || "Score 1";
     if (th2) th2.textContent = scoreKeys[1] || "Score 2";
 
-    // Table rows
     const tbody = document.getElementById("model-table-body");
     if (tbody) {
       tbody.innerHTML = Object.entries(allScores).map(([name, scores]) => {
@@ -134,24 +148,17 @@ const Dashboard = {
     if (barsEl) {
       const features = expl.features || [];
       const maxImp = features.length ? features[0].importance : 1;
-      barsEl.innerHTML = features.slice(0, 12).map((f, i) => {
+      barsEl.innerHTML = features.slice(0, 10).map((f, i) => {
         const pct = maxImp > 0 ? (f.importance / maxImp * 100).toFixed(1) : 0;
         return `
-          <div class="feature-bar-row" style="animation-delay:${i * 40}ms">
+          <div class="feature-bar-row">
             <div class="feature-bar-name" title="${this._esc(f.name)}">${this._esc(f.name)}</div>
             <div class="feature-bar-track">
-              <div class="feature-bar-fill" data-pct="${pct}" style="width:0%"></div>
+              <div class="feature-bar-fill" style="width:${pct}%"></div>
             </div>
             <div class="feature-bar-val">${(f.importance * 100).toFixed(2)}%</div>
           </div>`;
       }).join("");
-
-      // Animate bars after paint
-      requestAnimationFrame(() => {
-        barsEl.querySelectorAll(".feature-bar-fill").forEach(el => {
-          el.style.width = el.dataset.pct + "%";
-        });
-      });
     }
   },
 
@@ -177,7 +184,7 @@ const Dashboard = {
         tier === "HIGH" ? "var(--grad-emerald)" :
         tier === "MEDIUM" ? "var(--grad-amber)" : "var(--grad-red)";
       fill.style.background = fillColor;
-      requestAnimationFrame(() => { fill.style.width = (score * 100).toFixed(0) + "%"; });
+      fill.style.width = (score * 100).toFixed(0) + "%";
     }
     if (pct) pct.textContent = (score * 100).toFixed(0) + "%";
 
@@ -212,34 +219,46 @@ const Dashboard = {
       return;
     }
 
-    listEl.innerHTML = recs.map((r, i) => `
-      <div class="rec-card ${r.priority}" style="animation-delay:${i * 60}ms">
+    listEl.innerHTML = recs.map((r) => `
+      <div class="rec-card ${r.priority}">
         <div class="rec-header">
           <span class="rec-priority">${r.priority}</span>
           <span class="rec-title">${this._esc(r.title)}</span>
         </div>
         <div class="rec-detail">${this._esc(r.detail)}</div>
-        <div class="rec-trigger">Triggered by: ${this._esc(r.triggered_by)}</div>
+        ${r.triggered_by ? `<div class="rec-trigger">Triggered by: ${this._esc(r.triggered_by)}</div>` : ""}
       </div>`).join("");
   },
 
   // ── Live Monitor ──────────────────────────────────────────────────
   renderLive(data) {
-    if (!data || data.status === "collecting") {
-      const msg = data?.message || "Collecting baseline data...";
-      document.getElementById("live-status-text").textContent = msg;
-      return;
-    }
-    if (data.error) {
-      document.getElementById("live-status-text").textContent = "Error: " + data.error;
-      return;
-    }
+    if (!data) return;
 
     const metrics = data.metrics || {};
+    this.lastLiveData = data;
 
-    // Status bar
-    document.getElementById("live-status-text").textContent = "Streaming live telemetry";
-    document.getElementById("live-history-count").textContent = data.history_size || "—";
+    // Buffer telemetry history for trends
+    if (metrics.cpu_percent != null) {
+      this.liveHistoryBuffer.push({ ...metrics, timestamp: Date.now() });
+      if (this.liveHistoryBuffer.length > 25) this.liveHistoryBuffer.shift();
+    }
+
+    const score = data.model?.score ?? 0;
+    this.anomalyHistoryBuffer.push(score);
+    if (this.anomalyHistoryBuffer.length > 25) this.anomalyHistoryBuffer.shift();
+
+    // Baseline collecting state vs active streaming
+    if (data.status === "collecting") {
+      const msg = data.message || "Collecting baseline data...";
+      document.getElementById("live-status-text").textContent = msg;
+    } else if (data.error) {
+      document.getElementById("live-status-text").textContent = "Error: " + data.error;
+    } else {
+      document.getElementById("live-status-text").textContent = "Streaming live host telemetry";
+    }
+
+    // Status bar metrics
+    document.getElementById("live-history-count").textContent = data.history_size || this.liveHistoryBuffer.length;
 
     const allScores = data.model?.all_scores?.["Isolation Forest"] || {};
     const anomalyRate = allScores.anomaly_rate_pct;
@@ -261,20 +280,27 @@ const Dashboard = {
     this._updateSparklineCard("disk", disk, "disk_percent",   "amber",  "%");
     this._updateSparklineCard("proc", proc, "process_count",  "green",  "");
 
+    // Real-time Trend & Anomaly Charts
+    if (this.liveHistoryBuffer.length > 1) {
+      Charts.renderTelemetryTrend("chart-live-trend", this.liveHistoryBuffer);
+    }
+    if (this.anomalyHistoryBuffer.length > 1) {
+      Charts.renderAnomalyTimeline("chart-live-anomaly", this.anomalyHistoryBuffer);
+    }
+
     // Anomaly gauge
-    const meanScore = data.model?.score ?? 0;
-    this._updateGauge(meanScore);
+    this._updateGauge(score);
 
     // Live diag summary
     const liveDiagEl = document.getElementById("live-diag-summary");
-    if (liveDiagEl) liveDiagEl.textContent = diag.summary || "Analysis running...";
+    if (liveDiagEl) liveDiagEl.textContent = diag.summary || "Host monitoring active.";
 
     // Feature bars
     const liveBars = document.getElementById("live-feature-bars");
-    if (liveBars && data.explainability) {
+    if (liveBars && data.explainability?.features) {
       const features = data.explainability.features || [];
       const maxImp = features.length ? features[0].importance : 1;
-      liveBars.innerHTML = features.slice(0, 8).map(f => {
+      liveBars.innerHTML = features.slice(0, 6).map(f => {
         const pct = maxImp > 0 ? (f.importance / maxImp * 100).toFixed(1) : 0;
         return `
           <div class="feature-bar-row">
@@ -288,12 +314,14 @@ const Dashboard = {
     }
 
     // Live recommendations
-    if (data.recommendations) {
+    if (data.recommendations && data.recommendations.length) {
       this._renderRecommendations(data.recommendations, "live-recs-list", null);
     }
 
-    // Alerts
-    this._updateAlertCount(data.active_alerts);
+    // Alerts integration
+    if (typeof AlertStore !== "undefined" && data.active_alerts) {
+      AlertStore.mergeAlerts(data.active_alerts, "live");
+    }
   },
 
   _updateSparklineCard(key, value, metricKey, colorKey, unit) {
@@ -309,7 +337,6 @@ const Dashboard = {
       metricKey === "process_count" ? 500 : 85
     );
 
-    // Change sparkline card border color on high values
     const cardEl = document.getElementById(`sc-${key}`);
     if (cardEl) {
       cardEl.style.borderColor =
@@ -321,7 +348,6 @@ const Dashboard = {
   },
 
   _updateGauge(score) {
-    // Arc length = 173 (π * r where r=55)
     const arc = document.getElementById("gauge-arc");
     const text = document.getElementById("gauge-text");
     if (!arc || !text) return;
@@ -332,18 +358,21 @@ const Dashboard = {
   },
 
   // ── Alerts ────────────────────────────────────────────────────────
-  renderAlerts(alerts, filterSeverity = "ALL") {
+  renderAlerts(alerts, filterSeverity = "ALL", filterSource = "ALL") {
     const feed = document.getElementById("alerts-feed");
     const empty = document.getElementById("alerts-empty");
     if (!feed) return;
 
-    const filtered = filterSeverity === "ALL"
-      ? alerts
-      : alerts.filter(a => a.severity === filterSeverity);
+    let filtered = alerts;
+    if (filterSeverity !== "ALL") {
+      filtered = filtered.filter(a => a.severity === filterSeverity);
+    }
+    if (filterSource !== "ALL") {
+      filtered = filtered.filter(a => (a.source || "live") === filterSource);
+    }
 
     if (filtered.length === 0) {
       if (empty) empty.style.display = "block";
-      // Remove all alert items
       feed.querySelectorAll(".alert-item").forEach(el => el.remove());
       return;
     }
@@ -356,10 +385,15 @@ const Dashboard = {
       el.className = `alert-item ${alert.severity}`;
       el.dataset.alertId = alert.id;
       const ts = alert.timestamp ? new Date(alert.timestamp * 1000).toLocaleTimeString() : "";
+      const sourceLabel = alert.source === "upload" ? "Upload Analysis" : "Live Host";
+
       el.innerHTML = `
         <div class="alert-sev-dot"></div>
         <div class="alert-body">
-          <div class="alert-title">${this._esc(alert.title)}</div>
+          <div class="alert-title">
+            ${this._esc(alert.title)}
+            <span class="alert-source-tag">${sourceLabel}</span>
+          </div>
           <div class="alert-msg">${this._esc(alert.message)}</div>
         </div>
         <span class="alert-sev-label">${alert.severity}</span>
@@ -367,15 +401,6 @@ const Dashboard = {
       `;
       feed.appendChild(el);
     });
-  },
-
-  _updateAlertCount(alerts) {
-    const count = (alerts || []).length;
-    const badge = document.getElementById("alert-count");
-    if (badge) {
-      badge.style.display = count > 0 ? "flex" : "none";
-      badge.textContent = count;
-    }
   },
 
   // ── Helpers ───────────────────────────────────────────────────────

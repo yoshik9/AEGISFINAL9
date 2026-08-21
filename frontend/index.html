@@ -12,6 +12,9 @@
 </head>
 <body>
 
+  <!-- Toast Notification Container -->
+  <div class="toast-container" id="toast-container"></div>
+
   <!-- ═══════════════════════════════════════════════════════════════ HEADER -->
   <header class="header" id="header">
     <div class="header-inner">
@@ -138,6 +141,20 @@
       <!-- Results — hidden until analysis done -->
       <div id="results-area" style="display:none">
 
+        <!-- Report Toolbar -->
+        <section class="section">
+          <div class="report-toolbar-card">
+            <div>
+              <h3 class="toolbar-title">Analysis Completed Successfully</h3>
+              <p class="toolbar-sub">Export full diagnostic findings or explore interactive charts below</p>
+            </div>
+            <div class="toolbar-actions">
+              <button class="btn btn-primary btn-sm" id="export-pdf-btn">📄 Export PDF Report</button>
+              <button class="btn btn-ghost btn-sm" id="export-csv-btn">📊 Export CSV</button>
+            </div>
+          </div>
+        </section>
+
         <!-- Overview Cards -->
         <section class="section">
           <div class="cards-grid-4" id="overview-cards">
@@ -156,6 +173,31 @@
             <div class="metric-card" id="card-score">
               <div class="metric-label" id="label-score">Best Score</div>
               <div class="metric-value score-value" id="val-score">—</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Visual Analytics Section -->
+        <section class="section">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Model Performance Comparison</h2>
+                <span class="card-badge">Evaluation Metric</span>
+              </div>
+              <div class="chart-container-wrap">
+                <canvas id="chart-model-comp"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Feature Importance Breakdown</h2>
+                <span class="card-badge">Top Contributing Features</span>
+              </div>
+              <div class="chart-container-wrap">
+                <canvas id="chart-feat-imp"></canvas>
+              </div>
             </div>
           </div>
         </section>
@@ -208,7 +250,7 @@
         <section class="section">
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">Feature Explainability</h2>
+              <h2 class="card-title">Feature Explainability Details</h2>
               <span class="card-badge" id="expl-method-badge">—</span>
             </div>
             <div class="expl-summary" id="expl-summary"></div>
@@ -268,9 +310,16 @@
     <!-- ─────────────────────────────────────── TAB: LIVE MONITOR -->
     <div class="tab-panel" id="tab-live">
       <section class="section">
-        <div class="section-header">
-          <h2 class="section-title">Live Host Monitoring</h2>
-          <p class="section-sub">Real-time telemetry collected from this host via psutil and analysed through the AEGIS unsupervised pipeline</p>
+        <div class="section-header-flex">
+          <div>
+            <h2 class="section-title">Live Host Monitoring</h2>
+            <p class="section-sub">Real-time telemetry collected from this host via psutil and analysed through the AEGIS unsupervised pipeline</p>
+          </div>
+          <div class="live-header-actions">
+            <button class="btn btn-amber btn-sm" id="live-stress-btn">⚡ Simulate Load Spike (Demo)</button>
+            <button class="btn btn-primary btn-sm" id="live-export-pdf-btn">📄 Export Live PDF</button>
+            <button class="btn btn-ghost btn-sm" id="live-export-csv-btn">📊 Export CSV Log</button>
+          </div>
         </div>
 
         <!-- Status bar -->
@@ -297,7 +346,9 @@
               </div>
               <div class="sparkline-badge" id="sb-cpu">%</div>
             </div>
-            <canvas id="chart-cpu" height="60"></canvas>
+            <div class="sparkline-canvas-container">
+              <canvas id="chart-cpu"></canvas>
+            </div>
           </div>
           <div class="sparkline-card" id="sc-mem">
             <div class="sparkline-header">
@@ -307,7 +358,9 @@
               </div>
               <div class="sparkline-badge" id="sb-mem">%</div>
             </div>
-            <canvas id="chart-mem" height="60"></canvas>
+            <div class="sparkline-canvas-container">
+              <canvas id="chart-mem"></canvas>
+            </div>
           </div>
           <div class="sparkline-card" id="sc-disk">
             <div class="sparkline-header">
@@ -317,7 +370,9 @@
               </div>
               <div class="sparkline-badge" id="sb-disk">%</div>
             </div>
-            <canvas id="chart-disk" height="60"></canvas>
+            <div class="sparkline-canvas-container">
+              <canvas id="chart-disk"></canvas>
+            </div>
           </div>
           <div class="sparkline-card" id="sc-proc">
             <div class="sparkline-header">
@@ -327,7 +382,32 @@
               </div>
               <div class="sparkline-badge" id="sb-proc">#</div>
             </div>
-            <canvas id="chart-proc" height="60"></canvas>
+            <div class="sparkline-canvas-container">
+              <canvas id="chart-proc"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Trend Line Charts -->
+        <div class="two-col" style="margin-top: 1.5rem;">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Real-Time Telemetry Trend</h2>
+              <span class="card-badge">CPU / Memory / Disk %</span>
+            </div>
+            <div class="chart-container-wrap">
+              <canvas id="chart-live-trend"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Live Anomaly Score Timeline</h2>
+              <span class="card-badge">Isolation Forest Score</span>
+            </div>
+            <div class="chart-container-wrap">
+              <canvas id="chart-live-anomaly"></canvas>
+            </div>
           </div>
         </div>
 
@@ -335,7 +415,7 @@
         <div class="two-col" id="live-analysis-row" style="margin-top:1.5rem">
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">Live Anomaly Detection</h2>
+              <h2 class="card-title">Live Anomaly Gauge</h2>
             </div>
             <div class="live-anomaly-score-wrap">
               <div class="anomaly-gauge" id="live-gauge">
@@ -360,7 +440,7 @@
 
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">Top Anomalous Features</h2>
+              <h2 class="card-title">Top Contributing Anomaly Features</h2>
             </div>
             <div class="feature-bars" id="live-feature-bars">
               <div class="empty-state">Collecting data...</div>
@@ -386,25 +466,32 @@
       <section class="section">
         <div class="section-header">
           <h2 class="section-title">Alert Feed</h2>
-          <p class="section-sub">Prioritised alerts from file analysis and live monitoring. Alerts have a 60-second cooldown per type.</p>
+          <p class="section-sub">Prioritised alerts from file analysis and live host monitoring with automatic deduplication</p>
         </div>
 
         <div class="alerts-toolbar">
           <div class="alerts-filter">
-            <button class="filter-btn active" data-severity="ALL">All</button>
+            <button class="filter-btn active" data-severity="ALL">All Severities</button>
             <button class="filter-btn" data-severity="CRITICAL">Critical</button>
             <button class="filter-btn" data-severity="HIGH">High</button>
             <button class="filter-btn" data-severity="MEDIUM">Medium</button>
             <button class="filter-btn" data-severity="LOW">Low</button>
           </div>
-          <button class="btn btn-ghost btn-sm" id="clear-alerts-btn">Clear All</button>
+
+          <div class="alerts-source-filter">
+            <button class="source-btn active" data-source="ALL">All Sources</button>
+            <button class="source-btn" data-source="upload">Upload Analysis</button>
+            <button class="source-btn" data-source="live">Live Host</button>
+          </div>
+
+          <button class="btn btn-ghost btn-sm" id="clear-alerts-btn">Clear All Alerts</button>
         </div>
 
         <div class="alerts-feed" id="alerts-feed">
           <div class="empty-state" id="alerts-empty">
             <div class="empty-icon">🔔</div>
             <div class="empty-text">No active alerts</div>
-            <div class="empty-sub">Alerts will appear here from file analysis and live monitoring</div>
+            <div class="empty-sub">Alerts will appear here automatically from file analysis and live monitoring</div>
           </div>
         </div>
       </section>
@@ -416,7 +503,7 @@
   <footer class="footer">
     <div class="footer-inner">
       <span>AEGIS — Adaptive Telemetry Intelligence Platform</span>
-      <span>B.Tech Final Year Project · Built with Flask + Vanilla JS</span>
+      <span>B.Tech Capstone Project</span>
     </div>
   </footer>
 
@@ -425,6 +512,7 @@
 
   <!-- AEGIS JS modules -->
   <script src="js/api.js"></script>
+  <script src="js/reports.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/upload.js"></script>
   <script src="js/live.js"></script>

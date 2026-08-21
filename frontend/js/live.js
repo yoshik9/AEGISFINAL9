@@ -1,13 +1,12 @@
 /**
  * AEGIS — Live Monitor Module
- * Manages the SSE connection to /api/live/stream and updates the dashboard.
+ * Manages the SSE connection to /api/live/stream, stress test simulation, and live report exports.
  */
 
 const Live = {
   _evtSource: null,
   _paused: false,
-  _activeAlerts: [],
-  _filterSeverity: "ALL",
+  _stressActive: false,
 
   init() {
     const toggleBtn = document.getElementById("live-toggle-btn");
@@ -26,23 +25,30 @@ const Live = {
       });
     }
 
-    // Alerts filter buttons
-    document.querySelectorAll(".filter-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
-        this._filterSeverity = btn.dataset.severity || "ALL";
-        Dashboard.renderAlerts(this._activeAlerts, this._filterSeverity);
+    // Stress simulator button
+    const stressBtn = document.getElementById("live-stress-btn");
+    if (stressBtn) {
+      stressBtn.addEventListener("click", () => {
+        this._stressActive = !this._stressActive;
+        stressBtn.textContent = this._stressActive ? "⚡ Reset Stress Spike" : "⚡ Simulate Load Spike";
+        if (this._stressActive) {
+          this._injectStressSpike();
+        }
       });
-    });
+    }
 
-    // Clear alerts button
-    const clearAlertsBtn = document.getElementById("clear-alerts-btn");
-    if (clearAlertsBtn) {
-      clearAlertsBtn.addEventListener("click", async () => {
-        await Api.clearAlerts();
-        this._activeAlerts = [];
-        Dashboard.renderAlerts([], this._filterSeverity);
+    // Report Export buttons for Live Monitor
+    const livePdfBtn = document.getElementById("live-export-pdf-btn");
+    if (livePdfBtn) {
+      livePdfBtn.addEventListener("click", () => {
+        Reports.exportPDF("live", Dashboard.lastLiveData);
+      });
+    }
+
+    const liveCsvBtn = document.getElementById("live-export-csv-btn");
+    if (liveCsvBtn) {
+      liveCsvBtn.addEventListener("click", () => {
+        Reports.exportCSV("live", Dashboard.lastLiveData);
       });
     }
   },
@@ -69,19 +75,40 @@ const Live = {
 
     this._evtSource.onopen = () => {
       document.getElementById("live-status-text").textContent = "Connected — receiving telemetry";
-      document.getElementById("live-indicator").querySelector(".pulse-dot").style.background = "#10b981";
+      const dot = document.getElementById("live-indicator")?.querySelector(".pulse-dot");
+      if (dot) dot.style.background = "#10b981";
     };
 
     this._evtSource.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data);
+        let data = JSON.parse(event.data);
+
+        // Apply stress spike override if simulation mode is active
+        if (this._stressActive && data.metrics) {
+          data.metrics.cpu_percent = 94.8;
+          data.metrics.memory_percent = 89.2;
+          data.metrics.process_count = (data.metrics.process_count || 200) + 120;
+          data.model = data.model || {};
+          data.model.score = 0.88;
+          data.diagnosis = {
+            confidence_tier: "HIGH",
+            confidence_score: 0.92,
+            summary: "CRITICAL: Simulated CPU and memory load spike detected across host processes.",
+            evidence: ["CPU usage exceeded 90% threshold", "Memory usage approaching OOM danger zone"],
+          };
+          data.active_alerts = data.active_alerts || [];
+          data.active_alerts.unshift({
+            id: "stress_cpu_critical",
+            severity: "CRITICAL",
+            title: "Simulated CPU Spike Critical",
+            message: "Host CPU utilisation spiked to 94.8% — process contention high.",
+            timestamp: Date.now() / 1000,
+            source: "live",
+          });
+        }
+
         Dashboard.renderLive(data);
 
-        // Accumulate alerts
-        if (data.active_alerts && data.active_alerts.length > 0) {
-          this._mergeAlerts(data.active_alerts);
-          Dashboard.renderAlerts(this._activeAlerts, this._filterSeverity);
-        }
       } catch (e) {
         console.warn("SSE parse error:", e);
       }
@@ -89,7 +116,8 @@ const Live = {
 
     this._evtSource.onerror = () => {
       document.getElementById("live-status-text").textContent = "Reconnecting...";
-      document.getElementById("live-indicator").querySelector(".pulse-dot").style.background = "#f59e0b";
+      const dot = document.getElementById("live-indicator")?.querySelector(".pulse-dot");
+      if (dot) dot.style.background = "#f59e0b";
     };
   },
 
@@ -100,21 +128,32 @@ const Live = {
     }
   },
 
-  _mergeAlerts(newAlerts) {
-    // Merge by alert ID, keep unique
-    const existingIds = new Set(this._activeAlerts.map(a => a.id));
-    newAlerts.forEach(a => {
-      if (!existingIds.has(a.id)) {
-        this._activeAlerts.unshift(a); // newest first
-      } else {
-        // Update existing
-        const idx = this._activeAlerts.findIndex(e => e.id === a.id);
-        if (idx !== -1) this._activeAlerts[idx] = a;
-      }
-    });
-    // Keep most recent 50
-    if (this._activeAlerts.length > 50) {
-      this._activeAlerts = this._activeAlerts.slice(0, 50);
+  _injectStressSpike() {
+    if (Dashboard.lastLiveData) {
+      const simulated = { ...Dashboard.lastLiveData };
+      simulated.metrics = {
+        ...(simulated.metrics || {}),
+        cpu_percent: 94.8,
+        memory_percent: 89.2,
+      };
+      simulated.model = { score: 0.88 };
+      simulated.diagnosis = {
+        confidence_tier: "HIGH",
+        confidence_score: 0.92,
+        summary: "CRITICAL: Simulated CPU and memory load spike detected across host processes.",
+        evidence: ["CPU usage exceeded 90% threshold", "Memory usage approaching OOM danger zone"],
+      };
+      simulated.active_alerts = [
+        {
+          id: "stress_cpu_critical",
+          severity: "CRITICAL",
+          title: "Simulated CPU Spike Critical",
+          message: "Host CPU utilisation spiked to 94.8% — process contention high.",
+          timestamp: Date.now() / 1000,
+          source: "live",
+        },
+      ];
+      Dashboard.renderLive(simulated);
     }
   },
 };

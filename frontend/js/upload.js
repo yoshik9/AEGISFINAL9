@@ -53,6 +53,15 @@ const Upload = {
         document.getElementById("error-panel").style.display = "none";
       });
     }
+
+    // Export report listeners
+    document.getElementById("export-pdf-btn")?.addEventListener("click", () => {
+      Reports.exportPDF("upload", Dashboard.lastUploadData);
+    });
+
+    document.getElementById("export-csv-btn")?.addEventListener("click", () => {
+      Reports.exportCSV("upload", Dashboard.lastUploadData);
+    });
   },
 
   _selectFile(file) {
